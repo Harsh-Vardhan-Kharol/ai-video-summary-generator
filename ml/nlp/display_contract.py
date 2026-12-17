@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from .confidence import SUPPORT_STATUSES
+
 
 def validate_display_payload(payload: Mapping[str, Any]) -> list[str]:
     """Return user-facing contract errors without importing frontend code."""
@@ -30,7 +32,7 @@ def validate_display_payload(payload: Mapping[str, Any]) -> list[str]:
             errors.append(f"{label}.owner_status is invalid")
         if action.get("status") not in {"open", "in_progress", "blocked", "completed", "cancelled", "needs_review"}:
             errors.append(f"{label}.status is invalid")
-        if action.get("support", {}).get("status") not in {"accepted", "review_required", "rejected"}:
+        if action.get("support", {}).get("status") not in SUPPORT_STATUSES:
             errors.append(f"{label}.support.status is invalid")
         if not isinstance(action.get("evidence"), list) or not action["evidence"]:
             errors.append(f"{label}.evidence must be non-empty")

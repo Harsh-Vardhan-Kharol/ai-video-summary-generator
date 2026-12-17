@@ -23,9 +23,10 @@ class CombinedPipelineTests(unittest.TestCase):
         self.case = json.loads(FIXTURE.read_text(encoding="utf-8"))["cases"][1]
         transcript_repository.clear()
 
-    def _pipeline(self) -> MeetingNlpPipeline:
+    def _pipeline(self, *, policy: ConfidencePolicy | None = None) -> MeetingNlpPipeline:
         responses = iter((self.case["reference_summary"], self.case["reference_extraction"]))
-        return MeetingNlpPipeline(lambda _messages: next(responses))
+        kwargs = {"confidence_policy": policy} if policy is not None else {}
+        return MeetingNlpPipeline(lambda _messages: next(responses), **kwargs)
 
     def test_creates_revision_specific_graph_and_display_payloads(self) -> None:
         output = self._pipeline().process(
@@ -36,6 +37,7 @@ class CombinedPipelineTests(unittest.TestCase):
         self.assertEqual(output["display"]["evidence_turn_count"], 3)
         self.assertEqual(output["graph_batch"]["producer"], "garvit")
         self.assertTrue(output["graph_batch"]["action_items"])
+        self.assertEqual(output["review_batch"]["action_items"], [])
         self.assertEqual(output["graph_batch"]["action_items"][0]["evidence"][0]["segment_id"], "scope-seg-002")
 
     def test_unsupported_words_are_not_sent_to_graph(self) -> None:
@@ -49,6 +51,7 @@ class CombinedPipelineTests(unittest.TestCase):
         )
         self.assertEqual(output["action_items"][0]["properties"]["support_assessment"]["status"], "rejected")
         self.assertEqual(output["graph_batch"]["action_items"], [])
+        self.assertEqual(output["review_batch"]["action_items"], [])
 
     def test_support_score_exposes_explainable_components(self) -> None:
         assessment = assess_support(
@@ -64,6 +67,26 @@ class CombinedPipelineTests(unittest.TestCase):
             policy=ConfidencePolicy(accept_threshold=0.95, review_threshold=0.45),
         )
         self.assertEqual(assessment["status"], "review_required")
+
+    def test_pipeline_policy_routes_borderline_records_to_review_batch(self) -> None:
+        segments = self.case["transcript_segments"]
+        responses = iter((
+            {"text": "The team will use the staged rollout.", "covered_segment_ids": ["scope-seg-001"]},
+            {"items": [{
+                "id": "review-action", "type": "action_item",
+                "text": "Ravi will document API changes by Monday promptly.",
+                "confidence": 0.98, "evidence_segment_ids": ["scope-seg-002"],
+            }]},
+        ))
+        pipeline = MeetingNlpPipeline(
+            lambda _messages: next(responses),
+            confidence_policy=ConfidencePolicy(accept_threshold=0.95, review_threshold=0.45),
+        )
+        output = pipeline.process(session_id="session-review-001", segments=segments)
+
+        self.assertEqual(output["action_items"][0]["properties"]["support_assessment"]["status"], "review_required")
+        self.assertEqual(output["graph_batch"]["action_items"], [])
+        self.assertEqual(output["review_batch"]["action_items"][0]["id"], "review-action")
 
     def test_accepted_graph_batch_is_accepted_by_the_shared_api(self) -> None:
         session_id = "nlp-graph-contract-session"
